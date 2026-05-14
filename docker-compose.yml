@@ -1,0 +1,56 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    profiles:
+      - local-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    environment:
+      - OLLAMA_MODELS=/root/.ollama/models
+    command: serve
+    
+  chromadb:
+    image: chromadb/chroma:latest
+    ports:
+      - "8000:8000"
+    volumes:
+      - chromadb_data:/chroma/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys,urllib.request; import urllib.error;\ntry:\n    urllib.request.urlopen('http://localhost:8000/health', timeout=5)\nexcept Exception:\n    sys.exit(1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  sqlite-init:
+    build: .
+    container_name: sqlite-init
+    restart: "no"
+    volumes:
+      - ./src:/app/src
+      - ./data:/app/data
+    command: ["python", "-m", "src.data_generator"]
+
+  streamlit:
+    build: .
+    ports:
+      - "8501:8501"
+    environment:
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-https://api.ollama.com}
+      - OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
+      - CHROMADB_HOST=chromadb
+      - CHROMADB_PORT=8000
+    depends_on:
+      chromadb:
+        condition: service_started
+      sqlite-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./src:/app/src
+      - ./data:/app/data
+
+volumes:
+  ollama_data:
+  chromadb_data:
