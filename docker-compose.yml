@@ -28,6 +28,8 @@ services:
     build: .
     container_name: sqlite-init
     restart: "no"
+    environment:
+      - PYTHONPATH=/app
     volumes:
       - ./src:/app/src
       - ./data:/app/data
@@ -42,6 +44,7 @@ services:
       - OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
       - CHROMADB_HOST=chromadb
       - CHROMADB_PORT=8000
+      - PYTHONPATH=/app
     depends_on:
       chromadb:
         condition: service_started

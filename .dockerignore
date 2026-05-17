@@ -1,0 +1,27 @@
+# Ignore virtual environments
+venv/
+env/
+.env
+
+# Ignore git history
+.git/
+
+# Ignore local data and databases
+data/
+*.db
+*.sqlite3
+
+# Ignore python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Ignore package and build artifacts
+build/
+dist/
+*.egg-info/
+pip-wheel-metadata/
+
+# IDE/config folders
+.vscode/

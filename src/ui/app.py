@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import os
 import urllib.request
 import urllib.error
 from pathlib import Path
@@ -44,18 +46,67 @@ def check_sqlite_status(db_path: Path) -> dict[str, Any]:
     return result
 
 
+def _chroma_headers() -> dict[str, str]:
+    headers = {"Content-Type": "application/json"}
+    key = os.environ.get("CHROMADB_API_KEY")
+    if not key:
+        key = getattr(settings, "chromadb_api_key", None)
+    if key:
+        headers["x-chroma-token"] = key
+    return headers
+
+
 def check_chromadb_status(host: str, port: int) -> dict[str, Any]:
-    url = f"http://{host}:{port}/health"
+    url = f"http://{host}:{port}/api/v2/heartbeat"
     status: dict[str, Any] = {"url": url, "healthy": False, "message": ""}
 
     try:
-        with urllib.request.urlopen(url, timeout=5) as response:
+        req = urllib.request.Request(url, headers=_chroma_headers())
+        with urllib.request.urlopen(req, timeout=5) as response:
             status["healthy"] = response.status == 200
             status["message"] = response.reason
     except urllib.error.HTTPError as exc:
         status["message"] = f"HTTP error {exc.code}: {exc.reason}"
     except urllib.error.URLError as exc:
         status["message"] = f"URL error: {exc.reason}"
+    except Exception as exc:
+        status["message"] = str(exc)
+
+    return status
+
+
+def check_chroma_collection_status(host: str, port: int, collection_name: str) -> dict[str, Any]:
+    status: dict[str, Any] = {
+        "collection_name": collection_name,
+        "available": False,
+        "vector_count": 0,
+        "message": "",
+    }
+
+    try:
+        url = f"http://{host}:{port}/api/v2/tenants/default/databases/default/collections"
+        req = urllib.request.Request(url, headers=_chroma_headers())
+        with urllib.request.urlopen(req, timeout=5) as response:
+            data = json.load(response)
+
+        collections = []
+        if isinstance(data, dict):
+            collections = data.get("collections") or []
+            if not collections and "result" in data and isinstance(data["result"], dict):
+                collections = data["result"].get("collections", [])
+
+        for collection in collections:
+            if collection.get("name") == collection_name or collection.get("id") == collection_name:
+                status["available"] = True
+                status["message"] = "Collection found"
+                collection_id = collection.get("id") or collection.get("collection_id") or collection.get("uuid")
+                if collection_id:
+                    count_url = f"http://{host}:{port}/api/v2/tenants/default/databases/default/collections/{collection_id}/count"
+                    count_req = urllib.request.Request(count_url, headers=_chroma_headers())
+                    with urllib.request.urlopen(count_req, timeout=5) as count_resp:
+                        count_data = json.load(count_resp)
+                        status["vector_count"] = count_data.get("count") or 0
+                break
     except Exception as exc:
         status["message"] = str(exc)
 
@@ -90,6 +141,18 @@ def render_status_dashboard() -> None:
         st.write("URL:", chroma_status["url"])
         st.write("Healthy:", chroma_status["healthy"])
         st.write("Message:", chroma_status["message"])
+
+        if chroma_status["healthy"]:
+            collection_status = check_chroma_collection_status(
+                settings.chromadb_host,
+                settings.chromadb_port,
+                settings.chromadb_collection,
+            )
+            st.markdown("**Vector store collection**")
+            st.write("Collection:", collection_status["collection_name"])
+            st.write("Available:", collection_status["available"])
+            st.write("Vector count:", collection_status["vector_count"])
+            st.write("Message:", collection_status["message"])
 
     st.divider()
 
