@@ -24,6 +24,7 @@ Phase 1 implemented the foundational infrastructure for the Autonomous HR Intell
    - Configured `chromadb` service with a Docker healthcheck against `http://localhost:8000/health`.
    - Added a Streamlit status dashboard in `src/ui/app.py` to verify SQLite and ChromaDB.
    - Ensured `streamlit` depends on `sqlite-init` completing successfully.
+   - Implemented a separate ingestion entrypoint in `src/ingest.py` and a `src/rag/ingestion.py` pipeline for PDF text extraction, chunking, embedding, and ChromaDB upload.
 
 ## Technologies Used
 - Docker / Docker Compose
@@ -48,7 +49,6 @@ Phase 1 implemented the foundational infrastructure for the Autonomous HR Intell
 
 ## What has not been done yet
 - Full Streamlit HR assistant UI and agent interaction flows are not yet implemented.
-- ChromaDB ingestion for RAG documents has not been completed.
 - Ollama inference code and prompt orchestration are not implemented.
 - Phase 2 RAG pipeline integration is still pending.
 - Build validation is impacted by Docker Hub / network access issues in the current environment.

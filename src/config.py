@@ -21,9 +21,10 @@ class Settings(BaseSettings):
     db_connection_timeout: int = 30
 
     # ChromaDB settings
-    chromadb_host: str = "localhost"
+    chromadb_host: str = "chromadb"
     chromadb_port: int = 8000
     chromadb_collection: str = "hr_policies"
+    chromadb_api_key: Optional[str] = None
 
     # RAG settings
     rag_top_k: int = 5
