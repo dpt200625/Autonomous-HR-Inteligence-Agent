@@ -1,16 +1,17 @@
 from __future__ import annotations
 
 import argparse
-import logging
 import json
+import logging
+import os
+import socket
 import time
-import urllib.request
 import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Iterable
 
 from pypdf import PdfReader
-import os
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,16 +25,30 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
 def _base_url() -> str:
     # allow direct env override to handle runtime changes or different shells
-    host = os.environ.get("CHROMADB_HOST") or settings.chromadb_host
+    primary_host = os.environ.get("CHROMADB_HOST") or settings.chromadb_host
     port = os.environ.get("CHROMADB_PORT") or settings.chromadb_port
     try:
         port = int(port)
     except Exception:
         logger.debug("Invalid CHROMADB_PORT '%s', using default %s", port, settings.chromadb_port)
         port = settings.chromadb_port
-    base = f"http://{host}:{port}"
-    logger.info("ChromaDB base URL: %s", base)
-    return base
+
+    candidates = [str(primary_host), "localhost", "127.0.0.1", "host.docker.internal"]
+    seen: set[str] = set()
+    candidates = [host for host in candidates if host not in seen and not seen.add(host)]
+
+    for host in candidates:
+        try:
+            socket.getaddrinfo(host, port)
+            base = f"http://{host}:{port}"
+            logger.info("ChromaDB base URL: %s", base)
+            return base
+        except OSError:
+            logger.debug("ChromaDB host '%s' not resolvable, trying next candidate.", host)
+
+    fallback = f"http://{primary_host}:{port}"
+    logger.warning("Falling back to configured ChromaDB host: %s", fallback)
+    return fallback
 
 
 def _headers() -> dict:
