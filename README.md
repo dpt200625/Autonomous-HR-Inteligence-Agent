@@ -1,111 +1,185 @@
 # Autonomous HR Intelligence Agent
 
-## Project summary
-This repository bootstraps an HR intelligence assistant prototype with an emphasis on local reproducibility and phase-based implementation.
+A local-first HR assistant that routes each question to policy retrieval (RAG), safe text-to-SQL, or both. It uses LangGraph for orchestration, SQLite for structured HR data, optional ChromaDB vector search, and Streamlit for the chat interface.
 
-Phase 1 focuses on building the foundation:
-- Docker service orchestration for `ChromaDB`, `Streamlit`, and optional `Ollama`
-- typed configuration management via Pydantic and `.env`
-- mock HR data generation with PDF policy documents
-- relational SQLite seeding for employees, candidates, and policy metadata
-- a health/status dashboard to validate the database and vector store
+The default workflow is fully usable without an LLM API, ChromaDB, or an internet connection: routing and SQL generation are deterministic, while policy retrieval falls back to local dense/BM25 search.
 
-## Architecture and structure
-The architecture is intentionally modular:
-- `docker-compose.yml` defines container boundaries and service dependencies
-- `Dockerfile` builds the Python/Streamlit application environment
-- `src/config.py` centralizes runtime configuration and environment loading
-- `src/database.py` defines the SQLite ORM schema, engine, and seeding behavior
-- `src/data_generator.py` creates mock policy PDFs and populates the SQLite database
-- `src/ui/app.py` provides a Streamlit dashboard to verify local system health
+## Features
 
-### Service flow
-1. `chromadb` runs as a vector store service on port `8000`
-2. `sqlite-init` runs once to generate PDFs and seed the local SQLite DB
-3. `streamlit` starts after the init container completes and exposes the UI on `8501`
-4. The Streamlit dashboard validates both SQLite and ChromaDB status
+- Three-way routing: `RAG_ROUTE`, `SQL_ROUTE`, and `HYBRID_ROUTE`
+- Hybrid policy retrieval with dense search, BM25 fusion, metadata filters, relative-threshold reranking, and a local fallback
+- Deterministic hashing-vector embeddings when sentence-transformers is unavailable
+- Read-only natural-language SQL for employees, candidates, positions, and policies
+- SQL validation, mutation-keyword rejection, retry hooks, and a configurable row limit
+- LangGraph workflow that preserves SQL results even when the RAG service is unavailable
+- Streamlit chat history, route details, SQL inspection, results, and source citations
+- Deterministic generator for 60 employees, 25 candidates, 12 positions, and 9 meaningful policy PDFs
+- Offline evaluation dataset with 15 policy, SQL, and hybrid questions
+- Docker Compose stack that initializes SQLite, starts ChromaDB, ingests policies, and launches the UI
 
-## Technology stack
-- Python 3.12
-- Docker / Docker Compose
-- Streamlit for UI
-- Pydantic / pydantic-settings for config
-- SQLAlchemy with SQLite for HR data storage
-- ChromaDB for future RAG storage and retrieval
-- Faker + ReportLab for mock PDF and HR record generation
-- LangChain-related packages prepared for later RAG/agent integration
+## Architecture
 
-## Phase 1 delivery
-### Implemented
-- `docker-compose.yml` with `chromadb`, `sqlite-init`, `streamlit`, and optional local `ollama`
-- `Dockerfile` for building the Python app container
-- `src/config.py` for remote Ollama and DB configuration
-- `.env.example` and `.env` template support
-- `src/database.py` with relational tables and seeding logic
-- `src/data_generator.py` for mock HR PDFs and SQLite population
-- `src/ingest.py` for separate policy ingestion and ChromaDB embedding
-- `src/ui/app.py` Streamlit health dashboard for database and ChromaDB
-- `Phase1.md` summary of Phase 1 progress
-- `.gitignore` to exclude local env files, generated data, and build artifacts
+```text
+User question
+    |
+LangGraph router
+    |-- RAG_ROUTE ----> ChromaDB or local dense/BM25 retrieval --|
+    |-- SQL_ROUTE ----> validated read-only SQL -> SQLite --------|--> response
+    `-- HYBRID_ROUTE -> both pipelines ---------------------------|
+```
 
-### What is still pending
-- full Streamlit HR assistant interaction layer
-- Ollama inference and prompt orchestration
-- advanced HR agent workflows and multi-agent orchestration
-- complete test automation and production deployment scripts
+## Project structure
 
-## How to run
-1. Copy `.env.example` to `.env` and set `OLLAMA_API_KEY` if using remote Ollama.
-   - If ChromaDB uses token authentication, also set `CHROMADB_API_KEY`.
-2. Build the init container:
-   ```bash
-   docker compose build sqlite-init
-   ```
-3. Start ChromaDB and run database initialization:
-   ```bash
-   docker compose up -d chromadb sqlite-init
-   ```
-4. After the database seed is complete, ingest policy documents into ChromaDB using the new entrypoint:
-   ```bash
-   docker compose run --rm streamlit python -m src.ingest
-   ```
-5. Start Streamlit:
-   ```bash
-   docker compose up -d streamlit
-   ```
+```text
+src/
+  agents/          Router and LangGraph workflow
+  evaluation/      Validation dataset and deterministic metrics
+  rag/             PDF ingestion, embeddings, retrieval, RAG helpers
+  sql_engine/      Schema inspection and safe text-to-SQL
+  tools/           RAG and SQL tool interfaces
+  ui/app.py        Streamlit chat application
+  cli.py           Installable CLI entry point
+  config.py        Environment-backed settings
+  data_generator.py
+  database.py
+main.py            Repository CLI wrapper
+tests/             Unit and integration tests
+```
 
-## Verification
-- Streamlit dashboard: `http://localhost:8501`
-- ChromaDB health endpoint: `http://localhost:8000/api/v2/heartbeat`
-- Verify SQLite DB file in `src/data/hr.db`
+## Requirements
 
-## Phase 2: RAG integration
-This project now includes a retrieval-augmented generation (RAG) layer using ChromaDB for document search and Ollama for completion.
+- Python 3.12+
+- [uv](https://docs.astral.sh/uv/) for local setup, or Docker Desktop
+- Optional: sentence-transformers for pretrained semantic embeddings
+- Optional: Ollama for the standalone generative helper in `src.rag.rag`
 
-### What is included
-- `src/rag/retriever.py` for retrieving relevant HR policy chunks from ChromaDB.
-- `src/rag/rag.py` for assembling those documents into a prompt and querying Ollama.
-- A command-line RAG assistant entrypoint to run a question against the index.
+No real employee data or API key is required.
 
-### How to run the RAG assistant
-1. Ensure policies are ingested into ChromaDB:
-   ```bash
-   docker compose run --rm streamlit python -m src.ingest
-   ```
-2. Run the RAG assistant with a question:
-   ```bash
-   docker compose run --rm streamlit python -m src.rag.rag --query "What is the vacation policy for employees?"
-   ```
-3. If you are running locally without Docker, use:
-   ```bash
-   python -m src.rag.rag --query "What is the vacation policy for employees?"
-   ```
+## Local setup
 
-### Notes for Ollama
-- Set `OLLAMA_API_KEY` in `.env` if you are using a remote Ollama endpoint.
-- The RAG assistant uses `OLLAMA_BASE_URL` and `LLM_MODEL` from `src/config.py`.
+```powershell
+Copy-Item .env.example .env
+uv sync --extra dev
+uv run python -m src.data_generator
+```
 
-## Notes
-- The `.env` file is excluded from version control for local secrets.
-- Generated data and SQLite database are excluded via `.gitignore`.
-- This repo is ready for Phase 2: RAG integration and agent orchestration.
+This creates the local SQLite database and nine policy PDFs. ChromaDB is optional because the application automatically uses local retrieval when the server is unavailable.
+
+To enable the pretrained embedding model:
+
+```powershell
+uv sync --extra dev --extra semantic
+```
+
+Set `EMBEDDING_LOCAL_FILES_ONLY=false` for the first run if the model is not already cached and downloads are allowed. Otherwise the deterministic hashing-vector fallback is used.
+
+On a restricted Windows machine where uv cannot access its global cache, choose a writable cache:
+
+```powershell
+$env:UV_CACHE_DIR = Join-Path $PWD ".uv-cache"
+uv sync --extra dev
+```
+
+## Run the application
+
+```powershell
+uv run streamlit run src/ui/app.py
+```
+
+Open `http://localhost:8501`.
+
+CLI examples:
+
+```powershell
+uv run python main.py "How many employees work in each department?"
+uv run python main.py "What is the remote work policy?" --json
+uv run python main.py "Compare remote work policy with employee locations"
+```
+
+After installing the package, the equivalent command is:
+
+```powershell
+uv run hr-agent "Who has the highest salary?"
+```
+
+## Optional ChromaDB ingestion
+
+```powershell
+docker compose up -d chromadb
+uv run python -m src.ingest
+uv run python -m src.ingest --status
+```
+
+When ChromaDB cannot be reached, the retriever opens a short circuit breaker and immediately serves subsequent questions from the local policy store.
+
+## Complete Docker stack
+
+```powershell
+docker compose up --build
+```
+
+The Compose workflow runs in this order:
+
+1. ChromaDB becomes healthy.
+2. `sqlite-init` generates the database and policy PDFs in the shared `data` volume.
+3. `policy-ingest` indexes the policies.
+4. Streamlit starts on `http://localhost:8501`.
+
+The production image installs only core dependencies. Pretrained sentence-transformers are an optional local extra and are not required inside the default image.
+
+## Tests and evaluation
+
+```powershell
+uv run pytest
+uv run python -m src.evaluation.ragas_eval
+uv build --no-build-isolation
+docker compose config --quiet
+```
+
+The evaluation command writes `src/evaluation/results.json`. The metrics are deterministic local proxies, not paid hosted RAGAS judge calls.
+
+### Latest verification
+
+Verified on Windows with Python 3.12 on 2026-07-30:
+
+| Check | Result |
+|---|---|
+| Unit and integration tests | 13 passed |
+| Python bytecode compilation | Passed |
+| SQL CLI smoke test | Passed; returned 60 employees |
+| Offline RAG CLI smoke test | Passed; returned Remote Work Policy as the top source |
+| Streamlit health endpoint | `200 ok` |
+| Python source and wheel build | Passed |
+| Docker Compose configuration | Passed |
+| Evaluation, 15 questions | Faithfulness `1.000`, answer relevance `0.967`, context precision `1.000`, context recall `1.000` |
+
+The full Docker image build was not marked as passed in this verification session because the local Docker daemon did not respond before the build timeout. The Compose file itself validates successfully, and the local Python application, CLI, RAG fallback, package build, and Streamlit server were all exercised successfully.
+
+## Configuration
+
+All supported variables are documented in `.env.example`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DB_PATH` | `src/data/hr.db` | SQLite database path |
+| `CHROMADB_HOST` | `localhost` | ChromaDB host |
+| `CHROMADB_PORT` | `8000` | ChromaDB port |
+| `CHROMADB_COLLECTION` | `hr_policies` | Policy collection |
+| `EMBEDDING_MODEL` | `sentence-transformers/all-MiniLM-L6-v2` | Optional pretrained model |
+| `EMBEDDING_LOCAL_FILES_ONLY` | `true` | Prevent implicit network downloads |
+| `RAG_TOP_K` | `5` | Maximum initial policy results |
+| `RAG_RE_RANK_THRESHOLD` | `0.5` | Relative reranking cutoff |
+| `SQL_MAX_ROWS` | `100` | Maximum SQL rows returned |
+| `SQL_MAX_RETRIES` | `2` | Optional correction retries |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Optional Ollama endpoint |
+
+Never commit real API keys. If a key has ever been shared or printed, revoke it and create a replacement.
+
+## Safety and limitations
+
+- Generated SQL accepts only one `SELECT` or `WITH` statement.
+- Mutation and administrative SQL keywords are rejected.
+- SQL result sets are capped by `SQL_MAX_ROWS`.
+- Policy and workforce records are synthetic and intended only for development.
+- Heuristic text-to-SQL covers the bundled HR schema; complex free-form analytics may require an injected LLM generator.
+- Local evaluation metrics are useful for regression testing but are not a substitute for human review or a production RAG evaluation service.

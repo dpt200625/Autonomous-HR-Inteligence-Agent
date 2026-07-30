@@ -18,7 +18,7 @@ services:
     volumes:
       - chromadb_data:/chroma/data
     healthcheck:
-      test: ["CMD", "python", "-c", "import sys,urllib.request; import urllib.error;\ntry:\n    urllib.request.urlopen('http://localhost:8000/health', timeout=5)\nexcept Exception:\n    sys.exit(1)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v2/heartbeat', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -30,28 +30,50 @@ services:
     restart: "no"
     environment:
       - PYTHONPATH=/app
+      - DB_PATH=/app/data/hr.db
     volumes:
-      - ./src:/app/src
       - ./data:/app/data
     command: ["python", "-m", "src.data_generator"]
+
+  policy-ingest:
+    build: .
+    restart: "no"
+    environment:
+      - PYTHONPATH=/app
+      - DB_PATH=/app/data/hr.db
+      - CHROMADB_HOST=chromadb
+      - CHROMADB_PORT=8000
+      - CHROMADB_API_KEY=
+      - CHROMA_API_KEY=
+    depends_on:
+      chromadb:
+        condition: service_healthy
+      sqlite-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./data:/app/data
+    command: ["python", "-m", "src.ingest"]
 
   streamlit:
     build: .
     ports:
       - "8501:8501"
+    env_file: .env
     environment:
       - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-https://api.ollama.com}
       - OLLAMA_API_KEY=${OLLAMA_API_KEY:-}
       - CHROMADB_HOST=chromadb
       - CHROMADB_PORT=8000
+      - CHROMADB_API_KEY=${CHROMADB_API_KEY:-}
+      - CHROMA_API_KEY=${CHROMA_API_KEY:-}
       - PYTHONPATH=/app
+      - DB_PATH=/app/data/hr.db
     depends_on:
       chromadb:
-        condition: service_started
-      sqlite-init:
+        condition: service_healthy
+      policy-ingest:
         condition: service_completed_successfully
     volumes:
-      - ./src:/app/src
       - ./data:/app/data
 
 volumes:

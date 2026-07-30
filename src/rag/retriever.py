@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import re
+import time
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -15,10 +17,11 @@ from src.rag.embeddings import embed_texts
 from src.rag import ingestion
 
 logger = logging.getLogger(__name__)
+_CHROMA_RETRY_AFTER = 0.0
 
 
 def _tokenize_text(text: str) -> list[str]:
-    return [token.strip().lower() for token in text.split() if token.strip()]
+    return re.findall(r"\w+", text.lower(), flags=re.UNICODE)
 
 
 def _normalize_value(value: Any) -> Any:
@@ -72,15 +75,24 @@ class ChromaRetriever:
         self.tenant = tenant
         self.database = database
         self.collection_id: Optional[str] = None
+        self._collection_checked = False
 
     def get_collection_id(self) -> Optional[str]:
+        global _CHROMA_RETRY_AFTER
         if self.collection_id:
             return self.collection_id
+        if self._collection_checked:
+            return None
+        if time.monotonic() < _CHROMA_RETRY_AFTER:
+            self._collection_checked = True
+            return None
+        self._collection_checked = True
 
         try:
             resp = ingestion._http_get(f"/api/v2/tenants/{self.tenant}/databases/{self.database}/collections")
         except Exception as exc:
-            logger.error("Failed to list collections: %s", exc)
+            _CHROMA_RETRY_AFTER = time.monotonic() + 60
+            logger.info("ChromaDB is unavailable; using local retrieval: %s", exc)
             return None
 
         collections = []
@@ -173,7 +185,8 @@ class ChromaRetriever:
             scores = [float(text.lower().count(query_lower)) for text in corpus]
 
         scored_results = []
-        for idx in sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)[:top_k]:
+        ranked_indices = sorted(range(len(scores)), key=lambda i: scores[i], reverse=True)
+        for idx in [index for index in ranked_indices if scores[index] > 0][:top_k]:
             score = float(scores[idx])
             scored_results.append(
                 {
@@ -188,34 +201,20 @@ class ChromaRetriever:
         _normalize_scores(scored_results, score_field="score")
         return scored_results
 
-    def retrieve_dense(
-        self,
-        query: str,
-        top_k: int = 5,
-        metadata_filter: dict[str, Any] | None = None,
-    ) -> list[Dict[str, Any]]:
-        embeddings = embed_texts([query], model_name=settings.embedding_model, batch_size=1)
-        if not embeddings:
-            raise RuntimeError("Failed to compute embedding for query")
-
-        payload = {
-            "query_embeddings": embeddings,
-            "n_results": top_k,
-            "include": ["documents", "metadatas", "distances"],
-        }
-        if metadata_filter:
-            payload["where"] = metadata_filter
-
-        return self._query_chroma(payload)
-
     def retrieve_sparse(
         self,
         query: str,
         top_k: int = 5,
         metadata_filter: dict[str, Any] | None = None,
     ) -> list[Dict[str, Any]]:
+        # Current Chroma REST API may require embeddings instead of raw query text.
+        embeddings = embed_texts([query], model_name=settings.embedding_model, batch_size=1)
+        if not embeddings:
+            logger.warning("Failed to compute query embedding for sparse retrieval; using local BM25 fallback.")
+            return self._local_sparse_search(query, top_k, metadata_filter)
+
         payload = {
-            "query_texts": [query],
+            "query_embeddings": embeddings,
             "n_results": top_k,
             "include": ["documents", "metadatas", "distances"],
         }
@@ -364,7 +363,7 @@ class ChromaRetriever:
             if method == "bm25":
                 logger.warning("rank_bm25 is not installed; using lexical fallback for reranking.")
             query_lower = query.lower()
-            scores = [float(doc.count(query_lower)) for doc in candidates]
+            scores = [float(doc.lower().count(query_lower)) for doc in candidates]
 
         reranked = []
         for idx, item in enumerate(results):
@@ -372,7 +371,12 @@ class ChromaRetriever:
             new_item = {**item, "rerank_score": score}
             reranked.append(new_item)
 
-        return sorted(reranked, key=lambda item: item.get("rerank_score", 0.0), reverse=True)
+        ranked = sorted(reranked, key=lambda item: item.get("rerank_score", 0.0), reverse=True)
+        max_score = float(ranked[0].get("rerank_score", 0.0)) if ranked else 0.0
+        if max_score <= 0:
+            return ranked
+        threshold = max_score * settings.rag_re_rank_threshold
+        return [item for item in ranked if float(item.get("rerank_score", 0.0)) >= threshold]
 
     def retrieve(
         self,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from pathlib import Path
+import re
 from typing import Iterable, Optional
 
 from faker import Faker
@@ -34,6 +35,8 @@ class Employee(Base):
     name = Column(String(255), nullable=False)
     role = Column(String(255), nullable=False)
     department = Column(String(128), nullable=False)
+    salary = Column(Integer, nullable=False)
+    skills = Column(Text, nullable=False)
     email = Column(String(255), nullable=False, unique=True)
     hire_date = Column(Date, nullable=False)
     location = Column(String(128), nullable=False)
@@ -54,6 +57,17 @@ class Candidate(Base):
     resume_summary = Column(Text, nullable=False)
 
 
+class Position(Base):
+    __tablename__ = "positions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String(255), nullable=False)
+    department = Column(String(128), nullable=False)
+    salary_min = Column(Integer, nullable=False)
+    salary_max = Column(Integer, nullable=False)
+    requirements = Column(Text, nullable=False)
+
+
 class HRPolicy(Base):
     __tablename__ = "hr_policies"
 
@@ -69,9 +83,16 @@ def create_tables(engine=None):
     Base.metadata.create_all(engine)
 
 
+def reset_tables(engine=None):
+    engine = engine or get_engine()
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+
+
 def seed_database(
-    num_employees: int = 30,
-    num_candidates: int = 15,
+    num_employees: int = 60,
+    num_candidates: int = 25,
+    num_positions: int = 12,
     engine=None,
 ):
     fake = Faker()
@@ -87,10 +108,12 @@ def seed_database(
     ]
     locations = ["New York", "San Francisco", "Austin", "London", "Berlin", "Singapore"]
     statuses = ["Applied", "Phone Screen", "Interview", "Offer", "Hired", "Rejected"]
+    skills = ["Python", "SQL", "Recruiting", "People Analytics", "Leadership", "Communication"]
 
     with Session(engine) as session:
         session.execute(delete(Employee))
         session.execute(delete(Candidate))
+        session.execute(delete(Position))
         session.commit()
 
         for _ in range(num_employees):
@@ -98,6 +121,8 @@ def seed_database(
                 name=fake.name(),
                 role=fake.job(),
                 department=fake.random_element(departments),
+                salary=fake.random_int(min=55000, max=190000, step=1000),
+                skills=", ".join(fake.random_elements(skills, length=3, unique=True)),
                 email=fake.unique.email(),
                 hire_date=fake.date_between(start_date="-6y", end_date="today"),
                 location=fake.random_element(locations),
@@ -118,6 +143,18 @@ def seed_database(
             )
             session.add(candidate)
 
+        for _ in range(num_positions):
+            salary_min = fake.random_int(min=50000, max=130000, step=5000)
+            session.add(
+                Position(
+                    title=fake.job(),
+                    department=fake.random_element(departments),
+                    salary_min=salary_min,
+                    salary_max=salary_min + fake.random_int(min=15000, max=60000, step=5000),
+                    requirements=", ".join(fake.random_elements(skills, length=3, unique=True)),
+                )
+            )
+
         session.commit()
 
 
@@ -126,7 +163,7 @@ def insert_policy_records(policy_paths: Iterable[Path], engine=None):
     with Session(engine) as session:
         for path in policy_paths:
             record = HRPolicy(
-                title=path.stem.replace("_", " ").title(),
+                title=re.sub(r"^\d+[\s_-]*", "", path.stem).replace("_", " ").title(),
                 summary="Auto-generated HR policy document for model training and retrieval.",
                 pdf_path=str(path),
                 created_at=datetime.utcnow(),

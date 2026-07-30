@@ -9,8 +9,9 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Optional
 
+import chromadb
 from pypdf import PdfReader
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -51,17 +52,19 @@ def _base_url() -> str:
     return fallback
 
 
+def _cloud_api_key() -> Optional[str]:
+    return (
+        os.environ.get("CHROMA_API_KEY")
+        or os.environ.get("CHROMADB_API_KEY")
+        or getattr(settings, "chromadb_api_key", None)
+    )
+
+
 def _headers() -> dict:
     hdrs = {"Content-Type": "application/json"}
-    # Chroma Cloud / modern chroma HTTP API expects header 'x-chroma-token'
-    key = getattr(settings, "chromadb_api_key", None)
-    # also allow env override
-    env_key = os.environ.get("CHROMADB_API_KEY")
-    if env_key:
-        key = env_key
+    key = _cloud_api_key()
     if key:
         hdrs["x-chroma-token"] = key
-        # do not log raw key; log masked presence
         logger.info("Using ChromaDB API key header: x-chroma-token (present, masked)")
     else:
         logger.info("No ChromaDB API key present; requests will be unauthenticated")
@@ -98,8 +101,8 @@ def _http_get(path: str) -> dict:
         body = exc.read().decode(errors="ignore")
         logger.error("HTTP GET %s failed: %s %s", url, exc, body)
         raise
-    except Exception:
-        logger.exception("HTTP GET %s failed", url)
+    except Exception as exc:
+        logger.debug("HTTP GET %s failed: %s", url, exc)
         raise
 
 
@@ -175,9 +178,15 @@ def split_text(text: str, chunk_size: int, overlap: int) -> list[str]:
     return chunks
 
 
-def get_chroma_client() -> Client:
-    # Deprecated: prefer direct REST calls implemented in this module.
-    raise RuntimeError("get_chroma_client is not supported in REST ingestion mode")
+def get_chroma_client() -> chromadb.CloudClient:
+    api_key = _cloud_api_key()
+    if not api_key:
+        raise RuntimeError("No ChromaDB API key configured. Use CHROMADB_API_KEY or CHROMA_API_KEY.")
+
+    tenant = os.environ.get("CHROMADB_CLOUD_TENANT") or settings.chromadb_cloud_tenant or "default"
+    database = os.environ.get("CHROMADB_CLOUD_DATABASE") or settings.chromadb_cloud_database or "default"
+    logger.info("Initializing ChromaDB CloudClient with tenant=%s database=%s", tenant, database)
+    return chromadb.CloudClient(api_key=api_key, tenant=tenant, database=database)
 
 
 def fetch_policy_documents(engine=None) -> list[dict[str, str]]:
